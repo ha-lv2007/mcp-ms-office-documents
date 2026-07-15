@@ -1,0 +1,65 @@
+name: Build & Push GHCR (newing fork)
+
+# Fires on our own `v<upstream>-newing.<n>` tags — mirrors the attendee
+# fork pattern (see ha-lv2007/attendee `newing-track`). The upstream's
+# release-triggered cd.yml continues to publish to georgx22 on Docker
+# Hub; this workflow publishes an independently-namespaced image to
+# GHCR so the Integrity tenant compose can pull from ghcr.io/ha-lv2007/
+# instead of pinning to a personal Docker Hub namespace.
+#
+# The image is PUBLIC (see reference_ghcr_public_image_pattern.md):
+# repository is private, container package is public so tenants can
+# pull anonymously without gh-token wrangling.
+
+on:
+  push:
+    tags:
+      - "v*-newing.*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute tags
+        id: tags
+        env:
+          FULL_TAG: ${{ github.ref_name }}
+        run: |
+          # Full tag → e.g. v3.22-newing.1
+          echo "FULL_TAG=$FULL_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # amd64-only for now — tenant VPS hosts are all x86_64.
+          # Add linux/arm64 back here when we ship on Apple silicon /
+          # AWS Graviton (matches the upstream cd.yml two-arch matrix).
+          platforms: linux/amd64
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/integrity-office-mcp:${{ steps.tags.outputs.FULL_TAG }}
+            ghcr.io/${{ github.repository_owner }}/integrity-office-mcp:newing-track-latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
